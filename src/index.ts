@@ -36,7 +36,8 @@ const optionDefinitions: OptionDefinition[] = [
   { name: 'clean', alias: 'l', type: Boolean, defaultValue: false},
 ];
 
-const options = commandLineArgs(optionDefinitions) as Options;
+// camelCase: '--schema-check' arrives as options.schemaCheck
+const options = commandLineArgs(optionDefinitions, {camelCase: true}) as Options;
 
 if(!options.file) {
   console.warn('Options');

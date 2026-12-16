@@ -1,0 +1,5 @@
+#schema _ is-a _
+(!
+ (a is-a b)
+ (a colour red)
+)
