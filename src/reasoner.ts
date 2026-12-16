@@ -464,15 +464,21 @@ export class Reasoner {
 
   // ---------------------------------------------------------------- running
 
+  /**
+   * Fires from the current stratum, moving to the next one when it has nothing to fire. Strata
+   * left behind are never revisited, in later runs either: that is what keeps the README's
+   * prepare/commit default-logic encoding stable. Once every stratum is exhausted, the pointer
+   * stays on the last one, so later runs can only fire last-stratum productions.
+   */
   private stratifiedManual(conflicts: ConflictItem[]): ConflictItem | undefined {
-    do {
+    for (; this.currentStratum < this.strata.length; this.currentStratum++) {
       const productionRhses = this.strata[this.currentStratum].map(x => x.production.rhs);
       const found = conflicts.find(c => productionRhses.includes(c.productionSpec.production.rhs));
       if(found) {
         return found;
       }
-      this.currentStratum++;
-    } while(this.currentStratum < this.strata.length);
+    }
+    this.currentStratum = this.strata.length - 1;
     return undefined;
   }
 

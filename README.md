@@ -167,6 +167,15 @@ prepare", like before, but that fact is added by "2. Default values commit" in s
 is in stratum #1, which we have already left behind. It is still a logical inconsistency, but we have striken a balance 
 between maintaining logical consistency and "anything goes". 
 
+Strata left behind stay behind for the rest of the session, not just for the current run. Once a run has exhausted
+every stratum, the strategy stays on the last one, so later runs (interactive `retract` and `run` commands) can only
+fire productions of the last stratum. This is what keeps the default above stable: if a later run went back to
+stratum #1, it would process the pending invalidation of robbin's "1. Default values prepare" token, withdraw
+`(robbin fly can)`, and the default would switch off and on again on alternate runs. The price is that changes which
+need an earlier stratum are not applied after the first run. For example, `retract dodo fly cannot` withdraws dodo's
+"hunting by chasing" (last stratum), but does not give dodo the default `(dodo fly can)`, because "1. Default values
+prepare" is in a stratum already left behind. Re-run with `-l` to rebuild from the productions file when that matters.
+
 ### Stratified (Automatic) Strategy
 This is not yet implemented. The idea is to find the dependencies among rules and break them up in strata 
 automatically.

@@ -1,0 +1,48 @@
+#schema _ is-a _ "Species _ is-a instance of genus _"
+#schema _ fly can "_ can fly"
+#schema _ fly cannot "_ cannot fly"
+#schema _ fly-prepare can
+#schema _ hunting-possible-by shooting "It is possible to hunt _ by shooting"
+#schema _ hunting-possible-by chasing "It is possible to hunt _ by chasing"
+(!  (duck is-a bird)
+    (robbin is-a bird)
+    (dodo is-a bird)
+)
+
+(!  (duck fly can)
+    (dodo fly cannot)
+)
+
+(   (<species> is-a bird)
+    -{(<species> fly <_>)}
+-> "1. Default values prepare"
+    (!
+        (<species> fly-prepare can)
+    )
+)
+#stratum
+(   (<species> fly-prepare can)
+-> "2. Default values commit"
+    (!
+        (<species> fly can)
+    )
+)
+#stratum
+(   (<species> fly can)
+-> "3. Hunting possibility by shooting"
+    (!
+        (<species> hunting-possible-by shooting)
+    )
+)
+
+(   (<species> fly cannot)
+-> "3. Hunting possibility by shooting or chasing"
+    (!  (<species> hunting-possible-by shooting)
+        (<species> hunting-possible-by chasing)
+    )
+)
+
+(   (<species> hunting-possible-by <mode>)
+->
+    <species>, <mode>
+)

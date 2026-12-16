@@ -100,3 +100,30 @@ describe('Reasoner cycle limit', () => {
     expect(supports(reasoner).has('(n0 derived yes)')).to.equal(false);
   });
 });
+
+describe('Reasoner stratifiedManual strategy across runs', () => {
+  const flyFacts = (r: Reasoner) => [...supports(r).keys()].filter(w => / fly | hunting/.test(w)).sort();
+
+  it('keeps working after the first run, and strata left behind stay behind', () => {
+    const {reasoner} = silentReasoner({strategy: 'strat'});
+    reasoner.load(fixture('stratified-defaults.rete'));
+    reasoner.run();
+    const initial = flyFacts(reasoner);
+    expect(initial).to.include('(robbin fly can)');
+
+    // A later run must neither crash nor revisit stratum 1 (which would flip robbin's default).
+    expect(() => reasoner.loadAndRun('(! (zzz is-a fish))')).not.to.throw();
+    expect(() => reasoner.loadAndRun('(! (yyy is-a fish))')).not.to.throw();
+    expect(flyFacts(reasoner)).to.deep.equal(initial);
+  });
+
+  it('applies later changes in the last stratum only (documented limitation)', () => {
+    const {reasoner} = silentReasoner({strategy: 'strat'});
+    reasoner.load(fixture('stratified-defaults.rete'));
+    reasoner.run();
+    expect(() => reasoner.retract('dodo', 'fly', 'cannot')).not.to.throw();
+    const facts = flyFacts(reasoner);
+    expect(facts).not.to.include('(dodo hunting-possible-by chasing)'); // last-stratum rule withdrawn
+    expect(facts).not.to.include('(dodo fly can)'); // default not re-derived: its strata are behind
+  });
+});
