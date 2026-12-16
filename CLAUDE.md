@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-ReteReasoner is a single-file TypeScript CLI (`src/index.ts`, ~1300 lines) implementing a
-forward-chaining production-rule reasoner on top of
+ReteReasoner is a TypeScript forward-chaining production-rule reasoner, usable as a CLI
+(`src/index.ts`) or as a library (`src/reasoner.ts`'s `Reasoner` class), built on top of
 [rete-next](https://github.com/dsouflis/rete-next), a sibling project — `node_modules/rete-next`
 is symlinked to `../rete-next`. It reads a `.rete` production file, builds or loads a Rete network,
 runs it to a fixed point (or `MAX_CYCLES`), and optionally drops into an interactive REPL.
@@ -54,10 +54,25 @@ imports resolve straight to `rete-next`'s `.ts` source (via `tsx`'s loader, or T
 resolution for `tsc`) — not to a `dist/` build. Changes made directly in `../rete-next/index.ts` are
 picked up immediately here, no build step needed there.
 
-### Module-level state
+### Source layout
 
-`src/index.ts` has no classes and no dependency injection — it's one flat module scope of mutable
-state, declared near the top of the file, that every function below reads and writes directly:
+- `src/reasoner.ts` — the `Reasoner` class: the whole reasoning core, with no I/O of its own.
+  Constructed with `ReasonerOptions` (`strategy` — a built-in name/prefix or a custom
+  `{name, fnc}`; `schemaCheck`, `reactive`, `trace`; `logger`, default `console`; `onParseError`,
+  default throw). All messages go through the logger; files and session snapshots are the caller's.
+  Main methods: `load(text)`, `loadAndRun(text)`, `run()`, `runQueries()`, `runDefuzzification()`,
+  `retract(id, attr, val)`, `explain(wme)`, `showKnowledgeBase()`, `schemaDescription()`,
+  `exportSession()`/`importSession()`.
+- `src/index.ts` — the CLI only: argument parsing, reading the `.rete` file, saving/loading
+  `<basename>.json`, the REPL and the OpenAI chat. It wires the logger to `console` and
+  `onParseError` to print-and-`process.exit()`, so CLI behaviour is unchanged from the
+  single-file version (verified against golden outputs of every example file).
+- `src/tms.ts` — pure TMS helpers (unit-tested without the CLI).
+- `src/fuzzy.ts` — sigmoid membership functions, `DeclaredFuzzyVariable`, the two fuzzy systems.
+
+### Reasoner state
+
+The `Reasoner` instance holds what used to be module-level globals:
 
 - `rete: Rete` — the live matcher instance.
 - `productions: ProductionSpec[]` — `{production: ProductionNode, rhsAssert?: GenericCondition[]}`.
@@ -76,7 +91,7 @@ state, declared near the top of the file, that every function below reads and wr
 
 ### Parsing and execution
 
-`readInputInterpretDirectivesAndParseAndExecute` walks the input file line by line, splitting off
+`Reasoner.load` (formerly `readInputInterpretDirectivesAndParseAndExecute`) walks the input file line by line, splitting off
 `#`-prefixed directive lines (handled by `executeDirective`/`fuzzyDirectiveHandling`, which mutate
 the module state above) from Rete syntax, which gets batched and handed to `parseAndExecute`
 (parses via `parseRete`, then calls `rete.addProduction`/`rete.addWMEsFromConditions`/`rete.query`
@@ -85,8 +100,8 @@ per parsed spec). This path runs for a fresh start — no saved session, or `-l`
 ### Run loop and conflict resolution
 
 `run()` loops: compute the conflict set (`findConflictSet`), pick one candidate via the selected
-`conflictResolutionStrategy` (`firstMatchConflictResolution` / `stratifiedManual`, chosen by
-`-s`/`--strategy`), fire it (`willFire()` on the `ProductionNode`, then update `justifications` and
+`ConflictResolutionStrategy` (`firstMatch` / `stratifiedManual`, chosen by `-s`/`--strategy`, or
+a custom one passed to the constructor; its function receives the conflict set and the reasoner), fire it (`willFire()` on the `ProductionNode`, then update `justifications` and
 call `rete.addWMEsFromConditions` for its `rhsAssert`), repeat until no conflicts remain or
 `MAX_CYCLES` is hit. `--reactive` switches to a TMS-free mode where RHS WMEs toggle (add/remove) on
 repeated assertion instead of accumulating justifications.
@@ -102,7 +117,7 @@ parsing the `.rete` file at all — `restoreNetwork` rebuilds the network struct
 content without replaying any WMEs through the matcher. `WME`/`Token` references inside
 `justifications` are re-resolved *by value* against the restored network
 (`WME.toString()`/`Token.toArray()`), not through any rete-next-side index — that correlation logic
-lives entirely in `serializeJustification`/`deserializeJustification` here. See `README.md`'s
+lives entirely in `Reasoner.serializeJustification`/`deserializeJustification`. See `README.md`'s
 "Session Persistence" section for the user-facing behavior and the exact `-l`/`--clean` semantics,
 and `TESTING-session-save-load.md` (untracked, local) for a manual test checklist — this feature has
 not yet been exercised end to end.

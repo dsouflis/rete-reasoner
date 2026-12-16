@@ -1,0 +1,82 @@
+// The reasoner core used as a library, without the CLI.
+import {expect} from 'chai';
+import {readFileSync} from 'fs';
+import {dirname, join} from 'path';
+import {fileURLToPath} from 'url';
+import {Logger, Reasoner, ReasonerOptions} from '../src/reasoner';
+
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const fixture = (name: string) => readFileSync(join(fixtures, name), 'utf8');
+
+function silentReasoner(options: ReasonerOptions = {}) {
+  const messages: string[] = [];
+  const logger: Logger = {
+    log: (...a) => messages.push(a.join(' ')),
+    warn: (...a) => messages.push(a.join(' ')),
+    error: (...a) => messages.push(a.join(' ')),
+  };
+  return {reasoner: new Reasoner({...options, logger}), messages};
+}
+
+/** WME text -> production names (or 'axiomatic'/'defuzzification') justifying it. */
+function supports(reasoner: Reasoner): Map<string, string[]> {
+  return new Map(reasoner.justifications.map(j => [
+    j.wme.toString(),
+    j.justifications.map(jj => 'prod' in jj ? jj.prod : 'axiomatic' in jj ? 'axiomatic' : 'defuzzification'),
+  ]));
+}
+
+describe('Reasoner (library use)', () => {
+  it('loads, runs to a fixed point and retracts through the API', () => {
+    const {reasoner} = silentReasoner();
+    expect(reasoner.load(fixture('two-productions.rete'))).to.equal(true);
+    reasoner.run();
+    expect(supports(reasoner).get('(a claim yes)')).to.deep.equal(['rule one', 'rule two']);
+
+    expect(reasoner.retract('a', 'src-one', 'yes')).to.equal(true);
+    expect(supports(reasoner).get('(a claim yes)')).to.deep.equal(['rule two']);
+    expect(supports(reasoner).has('(a dependent yes)')).to.equal(true);
+  });
+
+  it('routes all output through the injected logger', () => {
+    const {reasoner, messages} = silentReasoner({trace: true});
+    reasoner.load(fixture('two-productions.rete'));
+    reasoner.run();
+    reasoner.showKnowledgeBase();
+    expect(messages[0]).to.equal('No conflict resolution strategy specified, defaulting to: firstMatch');
+    expect(messages).to.include('Firing production "rule one"');
+    expect(messages.some(m => m.startsWith('The working memory consists of'))).to.equal(true);
+  });
+
+  it('throws on a parse error by default', () => {
+    const {reasoner} = silentReasoner();
+    expect(() => reasoner.load('(! (a b c)) )))')).to.throw();
+  });
+
+  it('accepts a custom conflict resolution strategy', () => {
+    const fired: string[] = [];
+    const {reasoner} = silentReasoner({
+      strategy: {
+        name: 'lastMatch',
+        fnc: conflicts => {
+          const c = conflicts[conflicts.length - 1];
+          fired.push(c.productionSpec.production.rhs);
+          return c;
+        },
+      },
+    });
+    reasoner.load(fixture('two-productions.rete'));
+    reasoner.run();
+    expect(fired[0]).to.equal('rule two');
+  });
+
+  it('round-trips a session through exportSession/importSession', () => {
+    const {reasoner} = silentReasoner();
+    reasoner.load(fixture('two-productions.rete'));
+    reasoner.run();
+    const session = JSON.parse(JSON.stringify(reasoner.exportSession()));
+    const {reasoner: restored} = silentReasoner();
+    restored.importSession(session);
+    expect(supports(restored)).to.deep.equal(supports(reasoner));
+  });
+});
