@@ -21,6 +21,7 @@ npm run dev -- -f <file.rete> [options]   # tsx --env-file=.env src/index.ts —
 npm run lint                               # eslint . (no eslint config file currently present in the repo)
 npm test                                   # mocha, spec/**/*.spec.ts (unit + end-to-end TMS tests, fixtures in spec/fixtures/)
 npx tsc --noEmit                           # type-check only; there's no `compile`/`build` script
+node scripts/golden/golden.mjs [base] [head]  # CLI golden-output diff between revisions (default HEAD vs working tree)
 ```
 
 `-f`/`--file` (the default positional option) is required — running without it just prints the
@@ -119,8 +120,9 @@ content without replaying any WMEs through the matcher. `WME`/`Token` references
 (`WME.toString()`/`Token.toArray()`), not through any rete-next-side index — that correlation logic
 lives entirely in `Reasoner.serializeJustification`/`deserializeJustification`. See `README.md`'s
 "Session Persistence" section for the user-facing behavior and the exact `-l`/`--clean` semantics,
-and `TESTING-session-save-load.md` (untracked, local) for a manual test checklist — this feature has
-not yet been exercised end to end.
+and `TESTING-session-save-load.md` (untracked, local) for a manual test checklist. Save/load is
+exercised end to end by `spec/reasoner.spec.ts`'s round-trip tests and the golden harness's
+`reload` mode.
 
 ### Interactive mode
 
@@ -128,3 +130,11 @@ not yet been exercised end to end.
 `help`/`quit`|`exit`|`bye`, falling through to `interactiveChat` (OpenAI-backed natural-language
 query support, gated on `OPENAI_API_KEY` and on the knowledge base's `#schema` documentation) for
 anything else.
+
+## Checking a change against the CLI's previous behaviour
+
+`npm test` covers the reasoner's logic. For anything that may change what the CLI prints or saves
+(a refactor, a fix in shared code), also run `scripts/golden/golden.mjs` (see its `README.md`): it
+diffs every example file's stdout, stderr and session JSON across modes between two revisions. A
+refactor should come out identical; for a fix, account for every difference before committing.
+Exit status 2 with a "DRIVER:" message means the REPL driver lost input: rerun, don't read the diff.
