@@ -1,0 +1,14 @@
+(
+ (<x> src yes)
+-> "step one"
+ (!
+   (<x> mid yes)
+ )
+)
+(
+ (<x> mid yes)
+-> "step two"
+ (!
+   (<x> derived yes)
+ )
+)

@@ -113,6 +113,8 @@ export interface ReasonerOptions {
   logger?: Logger,
   /** Called with the parser's message when Rete text fails to parse. Default: throw an Error. */
   onParseError?: (message: string | undefined) => void,
+  /** Most productions fired by one run() before it stops. Default MAX_CYCLES. */
+  maxCycles?: number,
 }
 
 export const MAX_CYCLES = 100;
@@ -158,8 +160,10 @@ export class Reasoner {
   selectedConflictResolutionStrategy: ConflictResolutionStrategy;
   /** Stratum the stratifiedManual strategy is currently drawing from. */
   currentStratum = 0;
-  /** Cycle counter, checked against MAX_CYCLES. */
+  /** Cycle counter of the current (or last) run(), starting from 1. */
   cycle = 1;
+  /** Most productions fired by one run(). */
+  readonly maxCycles: number;
 
   private stratumBeingRead = 0;
   private readonly reactive: boolean;
@@ -173,6 +177,7 @@ export class Reasoner {
     this.trace = !!options.trace;
     this.logger = options.logger ?? console;
     this.onParseError = options.onParseError ?? (message => { throw new Error(message); });
+    this.maxCycles = options.maxCycles ?? MAX_CYCLES;
 
     this.selectedConflictResolutionStrategy = this.conflictResolutionStrategies[0];
     const strategy = options.strategy;
@@ -520,8 +525,12 @@ export class Reasoner {
     propagateMuAux([wme], []);
   }
 
-  /** Fires productions until the conflict set is empty or the cycle limit is reached. */
+  /**
+   * Fires productions until the conflict set is empty or maxCycles productions have fired.
+   * The budget is per run: a retraction or assertion late in a long session gets the full budget.
+   */
   run() {
+    this.cycle = 1;
     do {
       this.trace && this.logger.log(`### Cycle ${this.cycle}`);
       const conflicts = this.findConflictSet();
@@ -605,7 +614,7 @@ export class Reasoner {
         }
       }
 
-    } while (this.cycle++ <= MAX_CYCLES);
+    } while (this.cycle++ < this.maxCycles);
   }
 
   /** Re-runs every query read so far and logs the results. */

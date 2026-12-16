@@ -80,3 +80,23 @@ describe('Reasoner (library use)', () => {
     expect(supports(restored)).to.deep.equal(supports(reasoner));
   });
 });
+
+describe('Reasoner cycle limit', () => {
+  it('gives every run its own cycle budget, so a long session keeps reaching fixed points', () => {
+    const {reasoner} = silentReasoner();
+    reasoner.load(fixture('chain.rete'));
+    // Each fact needs two firings (step one, then step two). 120 runs far exceed 100 cycles in total.
+    for (let i = 0; i < 120; i++) {
+      reasoner.loadAndRun(`(! (n${i} src yes))`);
+      expect(supports(reasoner).has(`(n${i} derived yes)`), `run ${i} reached its fixed point`).to.equal(true);
+    }
+  });
+
+  it('still stops a single run at the cycle limit', () => {
+    const {reasoner} = silentReasoner({maxCycles: 1});
+    reasoner.load(fixture('chain.rete'));
+    reasoner.loadAndRun('(! (n0 src yes))');
+    expect(supports(reasoner).has('(n0 mid yes)')).to.equal(true);
+    expect(supports(reasoner).has('(n0 derived yes)')).to.equal(false);
+  });
+});
