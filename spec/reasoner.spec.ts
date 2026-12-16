@@ -160,3 +160,41 @@ describe('Reasoner schema checking', () => {
     expect(explanation).not.to.include('#dummy');
   });
 });
+
+describe('Reasoner session round trip with pending removals', () => {
+  // Both fixtures end a run with a fired token that has since left its production's match set:
+  // left behind by the stratified strategy, or cut off by the cycle limit while oscillating.
+  for (const [fixtureName, strategy] of [['stratified-defaults.rete', 'strat'], ['oscillating-defaults.rete', 'firstMatch']]) {
+    it(`restores every justification (${fixtureName})`, () => {
+      const {reasoner} = silentReasoner({strategy});
+      reasoner.load(fixture(fixtureName));
+      reasoner.run();
+      const session = JSON.parse(JSON.stringify(reasoner.exportSession()));
+      const {reasoner: restored} = silentReasoner({strategy});
+      restored.importSession(session);
+      for (const j of restored.justifications) {
+        for (const jj of j.justifications) {
+          if ('prod' in jj) expect(jj.token, `token of ${jj.prod} for ${j.wme}`).to.not.equal(undefined);
+        }
+      }
+      expect(supports(restored)).to.deep.equal(supports(reasoner));
+      expect(() => restored.showKnowledgeBase()).not.to.throw();
+    });
+  }
+
+  it('processes a pending removal after the reload exactly as it would have before', () => {
+    const run = (reload: boolean) => {
+      const {reasoner} = silentReasoner();
+      reasoner.load(fixture('oscillating-defaults.rete'));
+      reasoner.run();
+      let r = reasoner;
+      if (reload) {
+        r = silentReasoner().reasoner;
+        r.importSession(JSON.parse(JSON.stringify(reasoner.exportSession())));
+      }
+      r.retract('dodo', 'fly', 'cannot');
+      return supports(r);
+    };
+    expect(run(true)).to.deep.equal(run(false));
+  });
+});

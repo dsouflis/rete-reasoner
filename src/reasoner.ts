@@ -934,9 +934,11 @@ export class Reasoner {
   private deserializeJustification(sjj: SerializedJustification): Justification {
     if (sjj.kind === 'prod') {
       const prodNode = this.rete.productions.find(p => p.rhs === sjj.prod)!;
-      const token = prodNode.items.find(
-        t => t.toArray().map(w => w.toString()).join(' ') === sjj.tokenWmes.join(' ')
-      )!;
+      // A token that has left the match set but whose removal has not been processed yet (left
+      // behind by the stratified strategy, or cut off by the cycle limit) is only in oldItems.
+      // Taking rete-next's restored object keeps run()'s identity match working for that removal.
+      const matches = (t: Token) => t.toArray().map(w => w.toString()).join(' ') === sjj.tokenWmes.join(' ');
+      const token = (prodNode.items.find(matches) ?? prodNode.oldItems.find(matches))!;
       return {prod: sjj.prod, token};
     }
     if (sjj.kind === 'wmes') {
