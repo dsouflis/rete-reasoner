@@ -12,7 +12,6 @@
 )
 (
  (a src-two yes)
- (unrelated anchor fact)
 -> "rule two"
  (!
    (a claim yes)
