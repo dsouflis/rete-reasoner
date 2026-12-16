@@ -1,0 +1,27 @@
+(!
+ (a src-one yes)
+ (a src-two yes)
+ (unrelated anchor fact)
+)
+(
+ (a src-one yes)
+-> "rule one"
+ (!
+   (a claim yes)
+ )
+)
+(
+ (a src-two yes)
+ (unrelated anchor fact)
+-> "rule two"
+ (!
+   (a claim yes)
+ )
+)
+(
+ (a claim yes)
+-> "dependent"
+ (!
+   (a dependent yes)
+ )
+)

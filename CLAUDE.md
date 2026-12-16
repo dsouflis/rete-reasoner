@@ -19,7 +19,7 @@ this file covers architecture and dev workflow instead of duplicating that.
 ```bash
 npm run dev -- -f <file.rete> [options]   # tsx --env-file=.env src/index.ts — run the CLI from TS source
 npm run lint                               # eslint . (no eslint config file currently present in the repo)
-npm test                                   # mocha, spec/**/*.spec.ts — no spec/ directory exists yet
+npm test                                   # mocha, spec/**/*.spec.ts (unit + end-to-end TMS tests, fixtures in spec/fixtures/)
 npx tsc --noEmit                           # type-check only; there's no `compile`/`build` script
 ```
 
@@ -38,6 +38,7 @@ for the wrong platform (`@esbuild/win32-x64` present, `linux-x64` needed), and `
 `npm test` fail with a platform-mismatch error that has nothing to do with any code change.
 Reinstalling `node_modules` from WSL would fix it locally but risks breaking the Windows-side
 checkout that shares the same directory — verify those two commands from the Windows side instead.
+From WSL that works directly through interop: `cmd.exe /c "cd /d C:\Projects\ReteReasoner && npm test"`.
 `npx tsc --noEmit` works fine from either side, since it doesn't go through `tsx`/`esbuild`.
 
 ## Architecture

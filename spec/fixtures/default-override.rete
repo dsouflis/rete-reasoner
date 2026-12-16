@@ -1,0 +1,25 @@
+(!
+ (fx rate-from-file r105)
+)
+(
+ (fx rate-from-file <r>)
+ -{(fx rate-correction <c>)}
+-> "default rate"
+ (!
+   (fx rate <r>)
+ )
+)
+(
+ (fx rate-correction <c>)
+-> "corrected rate"
+ (!
+   (fx rate <c>)
+ )
+)
+(
+ (fx rate <r>)
+-> "report"
+ (!
+   (report uses <r>)
+ )
+)

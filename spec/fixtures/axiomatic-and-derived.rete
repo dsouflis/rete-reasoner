@@ -1,0 +1,11 @@
+(!
+ (a claim yes)
+ (a src-one yes)
+)
+(
+ (a src-one yes)
+-> "rule one"
+ (!
+   (a claim yes)
+ )
+)

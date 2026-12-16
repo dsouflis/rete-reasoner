@@ -1,0 +1,11 @@
+(!
+ (p src yes)
+ (q src yes)
+)
+(
+ (<x> src yes)
+-> "any source"
+ (!
+   (a claim yes)
+ )
+)

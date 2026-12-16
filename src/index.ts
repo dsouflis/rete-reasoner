@@ -31,6 +31,7 @@ import {
   PositiveCondition,
 } from 'rete-next/index';
 import {ParseError, parseRete, ParseSuccess} from 'rete-next/productions0';
+import {withoutProductionJustification} from './tms';
 
 type ProductionJustification = {
   token:Token,
@@ -600,13 +601,14 @@ function run() {
             .filter(jj => 'prod' in jj).map(jj => jj as ProductionJustification)
             .find(jj => jj.prod === production.rhs && jj.token === token));
         for (const foundJustification of foundJustifications) {
-          foundJustification.justifications = foundJustification
-            .justifications
-            .filter(jj => 'prod' in jj).map(jj => jj as ProductionJustification)
-            .filter(jj => jj.prod === production.rhs && jj.token !== token);
+          foundJustification.justifications = withoutProductionJustification(
+            foundJustification.justifications, production.rhs, token);
           if (foundJustification.justifications.length === 0) {
             options.trace && console.log(`No justifications left, will be removed:`, foundJustification.wme.toString());
             rete.removeWME(foundJustification.wme);
+          } else if (fuzzySystem && foundJustification.wme instanceof FuzzyWME) {
+            // The WME survives on its remaining support; its membership must reflect that support only.
+            propagateMu(foundJustification.wme);
           }
         }
       }
