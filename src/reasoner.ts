@@ -131,6 +131,11 @@ export function formatQueryResults(stringToStringMaps: {[variable: string]: stri
   return lines;
 }
 
+/** rete-next puts a (#dummy #dummy #dummy) WME in a token where a negated condition is satisfied. */
+function isNegationPlaceholder(wme: WME) {
+  return wme.fields[0] === '#dummy' && wme.fields[1] === '#dummy' && wme.fields[2] === '#dummy';
+}
+
 const stratumDirective = '#stratum';
 const schemaCheckDirective = '#schemacheck';
 const schemaDirective = '#schema';
@@ -239,7 +244,7 @@ export class Reasoner {
 
   private checkWMEAgainstSchema(wme: WME) {
     const attr = wme.fields[1];
-    if(this.rete.getFuzzyVariable(attr)) {
+    if(this.rete.isFuzzyVariable(attr)) {
       return;
     }
     const patternsForAttribute = this.patternsForAttributes[attr];
@@ -257,8 +262,8 @@ export class Reasoner {
     for (const cond of lhs) {
       if(cond instanceof Condition && cond.attrs[1] instanceof Field && (cond.attrs[1] as Field).type === FieldType.Const) {
         const attr = (cond.attrs[1] as Field).v;
-        if(this.rete.getFuzzyVariable(attr)) {
-          return;
+        if(this.rete.isFuzzyVariable(attr)) {
+          continue;
         }
         const patternsForAttribute = this.patternsForAttributes[attr];
         if(!patternsForAttribute) {
@@ -774,7 +779,9 @@ export class Reasoner {
     }
     const foundJustification = this.justifications.find(j => j.wme === found);
     if (!foundJustification) {
-      const isFuzzified = this.rete.getFuzzyVariable(found.fields[1])?.isFuzzyValue(found.fields[2]);
+      const isFuzzified = this.rete.isFuzzyVariable(found.fields[1])
+        ? this.rete.getFuzzyVariable(found.fields[1]).isFuzzyValue(found.fields[2])
+        : undefined;
       if(isFuzzified === undefined) {
         this.logger.warn(`No justification found for (${found.toString()} )`);
         return '';
@@ -824,6 +831,11 @@ export class Reasoner {
           for (let iInner = 0; iInner < lengthInner; iInner++){
             const linePrefixInner = (indentation) + ((iInner < lengthInner - 1) ? '  ├' : '  └');
             const wme = pjj.token.toArray()[iInner];
+            if (isNegationPlaceholder(wme)) {
+              // rete-next's stand-in token element for a negated condition that has no match.
+              ret += linePrefixInner + '(no match for a negated condition)\n';
+              continue;
+            }
             ret += linePrefixInner + wme.toString() + '\n';
             const s = this.explainWME(wme, indentation + '    ', newVisited);
             ret += s;

@@ -127,3 +127,36 @@ describe('Reasoner stratifiedManual strategy across runs', () => {
     expect(facts).not.to.include('(dodo fly can)'); // default not re-derived: its strata are behind
   });
 });
+
+describe('Reasoner schema checking', () => {
+  it('checks WMEs in a knowledge base without fuzzy variables instead of crashing', () => {
+    const {reasoner, messages} = silentReasoner();
+    expect(() => reasoner.load('#schemacheck on\n#schema _ is-a _\n(! (a is-a b) (a colour red))')).not.to.throw();
+    expect(messages).to.include('No schema registered for attribute colour');
+    expect(messages).not.to.include('No schema registered for attribute is-a');
+  });
+
+  it('checks every condition of a production, also those after a fuzzy one', () => {
+    const {reasoner, messages} = silentReasoner();
+    reasoner.load([
+      '#fuzzy kind lh low:sigmoid -4 0.3, high:sigmoid 4 0.7',
+      '#fuzzy var level lh',
+      '#schemacheck on',
+      '#schema _ is-a _',
+      '((<x> level high) (<x> colour red) -> "p" (! (<x> is-a alarm)))',
+    ].join('\n'));
+    expect(messages).to.include('No schema registered for attribute colour');
+  });
+
+  it('explains a WME derived through a negated condition', () => {
+    const {reasoner} = silentReasoner();
+    reasoner.load(fixture('default-override.rete'));
+    reasoner.run();
+    const wme = reasoner.rete.findWME('fx', 'rate', 'r105')!;
+    let explanation = '';
+    expect(() => { explanation = reasoner.explain(wme); }).not.to.throw();
+    expect(explanation).to.include('[default rate]');
+    expect(explanation).to.include('(no match for a negated condition)');
+    expect(explanation).not.to.include('#dummy');
+  });
+});
