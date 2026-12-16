@@ -51,6 +51,8 @@ if(!options.file) {
   process.exit();
 }
 
+let replRunning = false;
+
 const reasoner = new Reasoner({
   strategy: options.strategy,
   schemaCheck: options.schemaCheck,
@@ -58,7 +60,10 @@ const reasoner = new Reasoner({
   trace: options.trace,
   onParseError: message => {
     console.error(message);
-    process.exit();
+    // A broken productions file is fatal; a typo in an interactive command is not.
+    if (!replRunning) {
+      process.exit();
+    }
   },
 });
 
@@ -396,6 +401,7 @@ async function interactiveChat(prompt: string) {
 }
 
 async function interactive() {
+  replRunning = true;
   console.log('Use "quit", "exit" or "bye" to exit, "help" for a description of available commands.');
   do {
     try {
