@@ -3,7 +3,7 @@ import {expect} from 'chai';
 import {readFileSync} from 'fs';
 import {dirname, join} from 'path';
 import {fileURLToPath} from 'url';
-import {Logger, Reasoner, ReasonerOptions} from '../src/reasoner';
+import {ActionContext, Logger, Reasoner, ReasonerOptions} from '../src/reasoner';
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const fixture = (name: string) => readFileSync(join(fixtures, name), 'utf8');
@@ -196,5 +196,72 @@ describe('Reasoner session round trip with pending removals', () => {
       return supports(r);
     };
     expect(run(true)).to.deep.equal(run(false));
+  });
+});
+
+describe('Reasoner production actions', () => {
+  // "convert" has no (! ...) of its own: its action computes the output from the bound rate.
+  const convert = (calls: string[]) => ({bindings}: ActionContext): [string, string, string][] => {
+    calls.push(bindings['r']);
+    return [['leeds', 'revenue', `rev-${bindings['r']}`]];
+  };
+  const revenue = (reasoner: Reasoner) =>
+    reasoner.rete.working_memory.map(w => w.toString()).filter(t => t.includes('revenue') || t.includes('report'));
+
+  it('asserts what an action returns, justified by its production and token', () => {
+    const calls: string[] = [];
+    const {reasoner} = silentReasoner({actions: {convert: convert(calls)}});
+    reasoner.load(fixture('action-rate.rete'));
+    reasoner.run();
+    expect(calls).to.deep.equal(['r105']);
+    expect(supports(reasoner).get('(leeds revenue rev-r105)')).to.deep.equal(['convert']);
+    expect(supports(reasoner).get('(report cites rev-r105)')).to.deep.equal(['report']);
+  });
+
+  it('withdraws an action\'s output with its premise and re-derives it when the premise is restored', () => {
+    const calls: string[] = [];
+    const {reasoner} = silentReasoner({actions: {convert: convert(calls)}});
+    reasoner.load(fixture('action-rate.rete'));
+    reasoner.run();
+
+    reasoner.load('(! (fx rate-correction r125))');  // a false correction arrives
+    reasoner.run();
+    expect(revenue(reasoner)).to.have.members(['(leeds revenue rev-r125)', '(report cites rev-r125)']);
+
+    expect(reasoner.retract('fx', 'rate-correction', 'r125')).to.equal(true);  // and is withdrawn
+    expect(revenue(reasoner)).to.have.members(['(leeds revenue rev-r105)', '(report cites rev-r105)']);
+    expect(calls).to.deep.equal(['r105', 'r125', 'r105']);
+  });
+
+  it('passes the token\'s WMEs without negation placeholders, and asserts (! ...) and action output together', () => {
+    let seen: string[] = [];
+    const {reasoner} = silentReasoner({
+      actions: {'default rate': ({wmes}) => { seen = wmes.map(w => w.toString()); return [['fx', 'source', 'file']]; }},
+    });
+    reasoner.load(fixture('action-rate.rete'));
+    reasoner.run();
+    expect(seen).to.deep.equal(['(fx rate-from-file r105)']);
+    expect(supports(reasoner).get('(fx rate r105)')).to.deep.equal(['default rate']);
+    expect(supports(reasoner).get('(fx source file)')).to.deep.equal(['default rate']);
+  });
+
+  it('awaits asynchronous actions in runAsync() and retractAsync(), and run() refuses them', async () => {
+    const asyncConvert = (calls: string[]) => async (context: ActionContext) => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return convert(calls)(context);
+    };
+    const {reasoner} = silentReasoner({actions: {convert: asyncConvert([])}});
+    reasoner.load(fixture('action-rate.rete'));
+    expect(() => reasoner.run()).to.throw(/runAsync/);
+
+    const calls: string[] = [];
+    const {reasoner: r2} = silentReasoner({actions: {convert: asyncConvert(calls)}});
+    r2.load(fixture('action-rate.rete'));
+    await r2.runAsync();
+    r2.load('(! (fx rate-correction r125))');
+    await r2.runAsync();
+    expect(await r2.retractAsync('fx', 'rate-correction', 'r125')).to.equal(true);
+    expect(revenue(r2)).to.have.members(['(leeds revenue rev-r105)', '(report cites rev-r105)']);
+    expect(calls).to.deep.equal(['r105', 'r125', 'r105']);
   });
 });

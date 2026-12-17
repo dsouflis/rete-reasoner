@@ -107,6 +107,14 @@ call `rete.addWMEsFromConditions` for its `rhsAssert`), repeat until no conflict
 `MAX_CYCLES` is hit. `--reactive` switches to a TMS-free mode where RHS WMEs toggle (add/remove) on
 repeated assertion instead of accumulating justifications.
 
+One cycle is split into `startFiring` (pick, fire, withdraw lost support), `callAction` and `assertForToken`, so that
+`runAsync()` can share it. **Production actions** (library only, no CLI syntax): `ReasonerOptions.actions` maps a
+production's name to a function called once per new token with its bindings and WMEs. The triples it returns are
+asserted with the production's `(! ...)` and get the same `{prod, token}` justification, so truth maintenance withdraws
+them with the token. A production may have an action and no `(! ...)`. `run()`/`retract()` throw on an action that
+returns a Promise; use `runAsync()`/`retractAsync()`. Actions are not saved in a session: re-register them by name
+before `importSession`. Tests: `spec/reasoner.spec.ts` "production actions" with `spec/fixtures/action-rate.rete`.
+
 ### Session persistence (save/load)
 
 Every run ends by writing the whole session to `<basename>.json` next to the input file

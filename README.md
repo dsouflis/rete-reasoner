@@ -43,6 +43,11 @@ in rete-next. Cycles are not detected by this implementation, which can lead to 
 (but see "Stratified Conflict Detection Strategy" on a way to work around this to implement
 default logic).
 
+When the reasoner is used as a library, a production can also call a function when it fires (`ReasonerOptions.actions`,
+keyed by the production's name). The facts the function returns are justified by the firing like the production's own
+`(! ...)` assertions, so they are withdrawn when the facts that triggered it go, and recomputed when new ones arrive.
+Asynchronous functions need `runAsync()` and `retractAsync()`.
+
 ## Session Persistence
 Every run saves its final state - the whole Rete network (productions, working memory, matched
 tokens) plus everything layered on top of it (justifications, RHS-assert clauses, queries, schema

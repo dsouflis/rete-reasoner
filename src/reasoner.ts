@@ -115,7 +115,28 @@ export interface ReasonerOptions {
   onParseError?: (message: string | undefined) => void,
   /** Most productions fired by one run() before it stops. Default MAX_CYCLES. */
   maxCycles?: number,
+  /** Actions keyed by production name; see ProductionAction. A production may have an action and no `(! ...)`. */
+  actions?: {[production: string]: ProductionAction},
 }
+
+/** A fact an action asserts: (identifier attribute value), all constants. */
+export type ActionTriple = [string, string, string];
+export interface ActionContext {
+  /** The production's name (its RHS string), which is also the action's key. */
+  production: string,
+  /** Values of the production's variables in this token. */
+  bindings: {[variable: string]: string},
+  token: Token,
+  /** The token's WMEs, without the placeholders rete-next puts where a negated condition holds. */
+  wmes: WME[],
+  reasoner: Reasoner,
+}
+/**
+ * Runs when its production fires, once per new token. What it returns is asserted together with the production's
+ * own `(! ...)` assertions and is justified by the same {prod, token}: when the token goes, so does the output.
+ * A synchronous action works with run() and runAsync(); one that returns a Promise needs runAsync().
+ */
+export type ProductionAction = (context: ActionContext) => ActionTriple[] | Promise<ActionTriple[]>;
 
 export const MAX_CYCLES = 100;
 
@@ -175,6 +196,7 @@ export class Reasoner {
   private readonly trace: boolean;
   private readonly logger: Logger;
   private readonly onParseError: (message: string | undefined) => void;
+  private readonly actions: {[production: string]: ProductionAction};
 
   constructor(options: ReasonerOptions = {}) {
     this.schemaCheck = options.schemaCheck;
@@ -183,6 +205,7 @@ export class Reasoner {
     this.logger = options.logger ?? console;
     this.onParseError = options.onParseError ?? (message => { throw new Error(message); });
     this.maxCycles = options.maxCycles ?? MAX_CYCLES;
+    this.actions = options.actions ?? {};
 
     this.selectedConflictResolutionStrategy = this.conflictResolutionStrategies[0];
     const strategy = options.strategy;
@@ -539,93 +562,152 @@ export class Reasoner {
   /**
    * Fires productions until the conflict set is empty or maxCycles productions have fired.
    * The budget is per run: a retraction or assertion late in a long session gets the full budget.
+   * Throws if an action returns a Promise; use runAsync() for those.
    */
   run() {
     this.cycle = 1;
     do {
-      this.trace && this.logger.log(`### Cycle ${this.cycle}`);
-      const conflicts = this.findConflictSet();
-      if (conflicts.length === 0) {
-        this.trace && this.logger.log('No more productions');
+      const firing = this.startFiring();
+      if (!firing) {
         break;
       }
-      const conflictItem = this.selectedConflictResolutionStrategy.fnc(conflicts, this);
-      if (!conflictItem) {
-        this.trace && this.logger.log('No more productions');
-        break;
-      }
-      let production = conflictItem.productionSpec.production;
-      this.trace && this.logger.log(`Firing production "${production.rhs}"`);
-      let [tokensToAdd, tokensToRemove] = production.willFire();
-      if (!this.reactive) {
-        for (const token of tokensToRemove) {
-          const foundJustifications = this.justifications
-            .filter(j => j.justifications
-              .filter(jj => 'prod' in jj).map(jj => jj as ProductionJustification)
-              .find(jj => jj.prod === production.rhs && jj.token === token));
-          for (const foundJustification of foundJustifications) {
-            foundJustification.justifications = withoutProductionJustification(
-              foundJustification.justifications, production.rhs, token);
-            if (foundJustification.justifications.length === 0) {
-              this.trace && this.logger.log(`No justifications left, will be removed:`, foundJustification.wme.toString());
-              this.rete.removeWME(foundJustification.wme);
-            } else if (this.fuzzySystem && foundJustification.wme instanceof FuzzyWME) {
-              // The WME survives on its remaining support; its membership must reflect that support only.
-              this.propagateMu(foundJustification.wme);
-            }
-          }
+      for (const token of firing.tokensToAdd) {
+        const bindings = this.bindingsOf(firing.conflictItem, token);
+        const result = this.callAction(firing.conflictItem, token, bindings);
+        if (result instanceof Promise) {
+          throw new Error(`The action of production "${firing.conflictItem.productionSpec.production.rhs}" is asynchronous: use runAsync()`);
         }
+        this.assertForToken(firing.conflictItem, token, bindings, result);
       }
-      this.justifications = this.justifications.filter(j => j.justifications.length);
-      if (conflictItem.productionSpec.rhsAssert) {
-        for (const token of tokensToAdd) {
-          const variablesInToken = evalVariablesInToken(
-            Object.keys(production.locationsOfAllVariablesInConditions),
-            production.locationsOfAllVariablesInConditions,
-            token
-          );
-          let mu: number | undefined = this.tokenToMu(token);
-          const [wmesAdded, wmesExisting] = this.rete.addWMEsFromConditions(conflictItem.productionSpec.rhsAssert, variablesInToken, mu);
-          for (const wme of wmesAdded) {
-            if (!this.reactive) {
-              this.justifications.push({
-                wme,
-                justifications: [{
-                  prod: production.rhs,
-                  token,
-                }]
-              })
-            } else {
-              this.justifications.push({wme, justifications: [{axiomatic: true}]});
-            }
-          }
-          this.trace && wmesAdded.length && this.logger.log('Added ', wmesAdded.map(w => w.toString()).join());
-          for (const wme of wmesExisting) {
-            if (!this.reactive) {
-              let wmeJustification = this.justifications.find(j => j.wme === wme);
-              if (wmeJustification) {
-                wmeJustification.justifications.push({
-                  prod: production.rhs,
-                  token,
-                });
-                if (this.fuzzySystem && wme instanceof FuzzyWME) {
-                  this.propagateMu(wme);
-                }
-              }
-            } else {
-              this.retractWMEandJustifications(wme);
-            }
-          }
-          if(this.trace) {
-            if (!this.reactive) {
-              wmesExisting.length && this.logger.log('Added justifications for', wmesExisting.map(w => w.toString()).join());
-            }
-          }
-          this.runDefuzzification();
-        }
-      }
-
     } while (this.cycle++ < this.maxCycles);
+  }
+
+  /**
+   * As run(), awaiting each action before the next firing. Nothing else may change working memory until it settles.
+   */
+  async runAsync() {
+    this.cycle = 1;
+    do {
+      const firing = this.startFiring();
+      if (!firing) {
+        break;
+      }
+      for (const token of firing.tokensToAdd) {
+        const bindings = this.bindingsOf(firing.conflictItem, token);
+        const result = await this.callAction(firing.conflictItem, token, bindings);
+        this.assertForToken(firing.conflictItem, token, bindings, result);
+      }
+    } while (this.cycle++ < this.maxCycles);
+  }
+
+  /**
+   * One cycle up to the assertions: picks a production, fires it, and withdraws the support of tokens it lost.
+   * Returns undefined when nothing can fire.
+   */
+  private startFiring(): {conflictItem: ConflictItem, tokensToAdd: Token[]} | undefined {
+    this.trace && this.logger.log(`### Cycle ${this.cycle}`);
+    const conflicts = this.findConflictSet();
+    if (conflicts.length === 0) {
+      this.trace && this.logger.log('No more productions');
+      return undefined;
+    }
+    const conflictItem = this.selectedConflictResolutionStrategy.fnc(conflicts, this);
+    if (!conflictItem) {
+      this.trace && this.logger.log('No more productions');
+      return undefined;
+    }
+    let production = conflictItem.productionSpec.production;
+    this.trace && this.logger.log(`Firing production "${production.rhs}"`);
+    let [tokensToAdd, tokensToRemove] = production.willFire();
+    if (!this.reactive) {
+      for (const token of tokensToRemove) {
+        const foundJustifications = this.justifications
+          .filter(j => j.justifications
+            .filter(jj => 'prod' in jj).map(jj => jj as ProductionJustification)
+            .find(jj => jj.prod === production.rhs && jj.token === token));
+        for (const foundJustification of foundJustifications) {
+          foundJustification.justifications = withoutProductionJustification(
+            foundJustification.justifications, production.rhs, token);
+          if (foundJustification.justifications.length === 0) {
+            this.trace && this.logger.log(`No justifications left, will be removed:`, foundJustification.wme.toString());
+            this.rete.removeWME(foundJustification.wme);
+          } else if (this.fuzzySystem && foundJustification.wme instanceof FuzzyWME) {
+            // The WME survives on its remaining support; its membership must reflect that support only.
+            this.propagateMu(foundJustification.wme);
+          }
+        }
+      }
+    }
+    this.justifications = this.justifications.filter(j => j.justifications.length);
+    const hasAssertions = conflictItem.productionSpec.rhsAssert || this.actions[production.rhs];
+    return {conflictItem, tokensToAdd: hasAssertions ? tokensToAdd : []};
+  }
+
+  private bindingsOf(conflictItem: ConflictItem, token: Token) {
+    const production = conflictItem.productionSpec.production;
+    return evalVariablesInToken(
+      Object.keys(production.locationsOfAllVariablesInConditions),
+      production.locationsOfAllVariablesInConditions,
+      token
+    );
+  }
+
+  private callAction(conflictItem: ConflictItem, token: Token, bindings: {[variable: string]: string}) {
+    const name = conflictItem.productionSpec.production.rhs;
+    const action = this.actions[name];
+    if (!action) {
+      return [];
+    }
+    const wmes = token.toArray().filter(w => !isNegationPlaceholder(w));
+    return action({production: name, bindings: {...bindings}, token, wmes, reasoner: this});
+  }
+
+  /** Asserts the production's `(! ...)` conditions plus an action's triples for one token, justified by {prod, token}. */
+  private assertForToken(conflictItem: ConflictItem, token: Token, variablesInToken: {[variable: string]: string},
+                         actionTriples: ActionTriple[]) {
+    const production = conflictItem.productionSpec.production;
+    const conditions: GenericCondition[] = [
+      ...(conflictItem.productionSpec.rhsAssert ?? []),
+      ...actionTriples.map(([i, a, v]) => new Condition(Field.constant(i), Field.constant(a), Field.constant(v))),
+    ];
+    let mu: number | undefined = this.tokenToMu(token);
+    const [wmesAdded, wmesExisting] = this.rete.addWMEsFromConditions(conditions, variablesInToken, mu);
+    for (const wme of wmesAdded) {
+      if (!this.reactive) {
+        this.justifications.push({
+          wme,
+          justifications: [{
+            prod: production.rhs,
+            token,
+          }]
+        })
+      } else {
+        this.justifications.push({wme, justifications: [{axiomatic: true}]});
+      }
+    }
+    this.trace && wmesAdded.length && this.logger.log('Added ', wmesAdded.map(w => w.toString()).join());
+    for (const wme of wmesExisting) {
+      if (!this.reactive) {
+        let wmeJustification = this.justifications.find(j => j.wme === wme);
+        if (wmeJustification) {
+          wmeJustification.justifications.push({
+            prod: production.rhs,
+            token,
+          });
+          if (this.fuzzySystem && wme instanceof FuzzyWME) {
+            this.propagateMu(wme);
+          }
+        }
+      } else {
+        this.retractWMEandJustifications(wme);
+      }
+    }
+    if(this.trace) {
+      if (!this.reactive) {
+        wmesExisting.length && this.logger.log('Added justifications for', wmesExisting.map(w => w.toString()).join());
+      }
+    }
+    this.runDefuzzification();
   }
 
   /** Re-runs every query read so far and logs the results. */
@@ -756,14 +838,32 @@ export class Reasoner {
    * computes the new stable state. Returns whether anything was retracted.
    */
   retract(id: string, attr: string, val: string): boolean {
+    if (!this.withdraw(id, attr, val)) {
+      return false;
+    }
+    this.run();
+    this.runDefuzzification();
+    return true;
+  }
+
+  /** As retract(), for knowledge bases with asynchronous actions. */
+  async retractAsync(id: string, attr: string, val: string): Promise<boolean> {
+    if (!this.withdraw(id, attr, val)) {
+      return false;
+    }
+    await this.runAsync();
+    this.runDefuzzification();
+    return true;
+  }
+
+  /** retract() up to the run: finds the WME, withdraws its axiomatic or defuzzification support. */
+  private withdraw(id: string, attr: string, val: string): boolean {
     const found = this.rete.working_memory.find(w => w.fields[0] === id && w.fields[1] === attr && w.fields[2] === val);
     if (!found) {
       this.logger.warn(`No WME found matching (${id} ${attr} ${val} )`);
       return false;
     }
     if(this.retractWMEandJustifications(found)) {
-      this.runDefuzzification();
-      this.run();
       this.runDefuzzification();
       return true;
     }
